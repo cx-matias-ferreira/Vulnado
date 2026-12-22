@@ -1,0 +1,66 @@
+# Checkmarx One Security Scan
+# Scans the repository with Checkmarx One on every push to main,
+# then publishes the results to the workflow run and GitHub code scanning.
+# Report only: no thresholds, so findings do not fail the run.
+# Scan or authentication errors still do.
+
+name: Checkmarx One Scan
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - README.md
+      - docs/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: checkmarx-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  checkmarx-one:
+    name: Checkmarx One Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Checkmarx One scan
+        uses: checkmarx/ast-github-action@main
+        with:
+          base_uri: ${{ vars.CX_BASE_URI }}
+          cx_tenant: ${{ vars.CX_TENANT }}
+          cx_client_id: ${{ secrets.CX_CLIENT_ID }}
+          cx_client_secret: ${{ secrets.CX_CLIENT_SECRET }}
+          project_name: ${{ github.repository }}
+          branch: ${{ github.ref_name }}
+          additional_params: >-
+            --project-tags Source:GitHubActions
+            --report-format sarif,json
+            --output-name cx_result
+            --output-path .
+
+      - name: Upload results to GitHub code scanning
+        if: always() && hashFiles('cx_result.sarif') != ''
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: cx_result.sarif
+          category: checkmarx-one
+
+      - name: Publish scan results
+        if: always() && hashFiles('cx_result.*') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: checkmarx-results
+          path: |
+            cx_result.sarif
+            cx_result.json
